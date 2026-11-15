@@ -1,0 +1,37 @@
+name: DARWIN clock (presses floor 1 at 17:05 and 20:01 New York)
+# Only GitHub Actions; only US Eastern time (manager 2026-11-15, ruling 136). GitHub starts schedules hours late, so two morning
+# schedules start the job early; it waits (free: public repository) and presses the private repository's floor-1 workflow at
+# 17:05 (clock=data: download the close before the maintenance hour) and 20:01 (clock=trade: orders inside 20:00-20:55).
+# One secret: DARWIN_DISPATCH_TOKEN = a fine-grained token for the private repository only, permission Actions: read and write.
+on:
+  schedule:
+    - cron: '7 11 * * 1-5'   # 06:07 New York in winter, 07:07 in summer (it may start hours later; any start before 20:01 works)
+    - cron: '7 14 * * 1-5'   # backup start
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'data = press DATA once now (a weekend press is answered NO by the private gate: nothing happens)'
+        required: false
+        default: ''
+concurrency:
+  group: darwin-clock   # one clock at a time; a second start waits (free) and then finds the presses done
+  cancel-in-progress: false
+permissions:
+  actions: write   # restart itself before the 6-hour job limit
+  contents: write  # one heartbeat commit a month (GitHub turns off schedules after 60 days without a commit)
+jobs:
+  press:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v5
+      - name: Wait and press (New York time only)
+        env:
+          TOKEN: ${{ secrets.DARWIN_DISPATCH_TOKEN }}
+          TARGET: brian-jp-liou/DARWIN120
+          SELF_TOKEN: ${{ github.token }}
+          SELF_REPO: ${{ github.repository }}
+          TEST: ${{ github.event.inputs.test }}
+        run: |
+          test -n "$TOKEN" || { echo "::error::set the secret DARWIN_DISPATCH_TOKEN (fine-grained token, private repository only, Actions: read and write)"; exit 1; }
+          python3 clock.py
