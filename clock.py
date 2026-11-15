@@ -9,9 +9,10 @@ minutes of the private repository. Before GitHub's 6-hour job limit the job rest
 A press that already happened today is never repeated. No press at all -> the private repository falls back to its own schedule
 (card OPS-5), unchanged.
 TEST=data presses DATA once now (on a weekend the private gate answers NO: nothing is downloaded and nothing is traded).
+TEST=manual waits for the next 20:00:30 New York (any day) and presses one MANUAL run there (the driver trades inside 20:00-20:55).
 """
 import json, os, sys, time, urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo('America/New_York')
@@ -39,14 +40,14 @@ def pressed_today(name, now):
 
 def press(name):
     s, _ = api('POST', f"https://api.github.com/repos/{os.environ['TARGET']}/actions/workflows/{WORKFLOW}/dispatches",
-               os.environ['TOKEN'], {'ref': 'main', 'inputs': {'clock': name}})
+               os.environ['TOKEN'], {'ref': 'main', 'inputs': {'clock': '0' if name == 'manual' else name}})
     print(f'[clock] pressed {name}: HTTP {s}', flush=True)
     return s == 204
 
 
-def restart():
+def restart(test=''):
     s, _ = api('POST', f"https://api.github.com/repos/{os.environ['SELF_REPO']}/actions/workflows/clock.yml/dispatches",
-               os.environ['SELF_TOKEN'], {'ref': 'main'})
+               os.environ['SELF_TOKEN'], {'ref': 'main', 'inputs': {'test': test}})
     print(f'[clock] restarted itself: HTTP {s}', flush=True)
 
 
@@ -72,6 +73,25 @@ def main(now=datetime.now, sleep=time.sleep, clock=time.time):
     t0 = clock()
     if os.environ.get('TEST', '') == 'data':
         return 0 if press('data') else 1
+    if os.environ.get('TEST', '') == 'manual':   # one manual run at the next 20:00:30 New York, any day
+        t = now(ET)
+        when = t.replace(hour=20, minute=0, second=30, microsecond=0)
+        if t > t.replace(hour=20, minute=40, second=0, microsecond=0):
+            when += timedelta(days=1)
+        wait = (when - t).total_seconds()
+        budget = LINK_S - (clock() - t0)
+        if wait > budget:
+            print(f'[clock] New York {t:%a %H:%M}: the manual press at {when:%a %H:%M} is beyond this job; sleeping {budget / 60:.0f} minutes, then restarting', flush=True)
+            sleep(budget)
+            restart('manual')
+            return 0
+        if wait > 0:
+            print(f'[clock] New York {t:%a %H:%M:%S}: waiting {wait / 60:.0f} minutes for the manual press', flush=True)
+            sleep(wait)
+        if pressed_today('0', now(ET)):
+            print('[clock] manual: already pressed this evening')
+            return 0
+        return 0 if press('manual') else 1
     if now(ET).weekday() > 4:
         print(f'[clock] New York {now(ET):%a %H:%M}: weekend, nothing to press')
         return 0

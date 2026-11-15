@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: 'data = press DATA once now (a weekend press is answered NO by the private gate: nothing happens)'
+        description: 'data = press DATA once now (a weekend press is answered NO: nothing happens); manual = one manual run at the next 20:00:30 New York (it trades)'
         required: false
         default: ''
 concurrency:
