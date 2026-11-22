@@ -17,8 +17,26 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo('America/New_York')
 WORKFLOW = 'floor1-alpaca-daily.yml'
-PRESSES = (('data', (17, 5), (19, 59)), ('trade', (20, 1), (20, 30)))   # name, press time, last useful minute (New York)
+PRESSES = (('arm', (14, 40), (15, 59)), ('data', (17, 5), (19, 59)), ('trade', (20, 1), (20, 30)))   # name, press time, last useful minute (New York)
 LINK_S = 340 * 60   # restart well before GitHub's 360-minute job limit
+WARN_DAYS = 14      # [O2 2026-11-23, ASK 54 step 3] warn when a dispatch token ends in 14 days or fewer
+LAST_HEADERS = {}   # headers of the newest API answer (the token's end date rides on every answer)
+
+
+def targets():
+    """[O2 2026-11-23, ASK 54 step 4, RG-O2-CLOCK345-1123] (name, repository, token, workflow) of every repository this clock presses:
+    ours always; the Dutch one only when the variable DUTCH_TARGET and the secret DUTCH_DISPATCH_TOKEN are both set (changing their
+    repository = changing that one variable). Example: DUTCH_TARGET=nl-owner/darwin-nl -> each press goes to both."""
+    t = [('ours', os.environ['TARGET'], os.environ['TOKEN'], WORKFLOW)]
+    if os.environ.get('DUTCH_TARGET') and os.environ.get('DUTCH_TOKEN'):
+        t.append(('dutch', os.environ['DUTCH_TARGET'], os.environ['DUTCH_TOKEN'], os.environ.get('DUTCH_WORKFLOW') or WORKFLOW))
+    return t
+
+
+def presses():
+    """The ARM press (14:40, tells floor 1 the clock is alive today) only when the variable CLOCK_ARM is 1: switch it on after the
+    driver that knows `arm` is shipped (RG-CEO11-CLOCKARM-1122: an older driver takes arm as a trade press and waits 5 hours)."""
+    return PRESSES if os.environ.get('CLOCK_ARM') == '1' else PRESSES[1:]
 
 
 def api(method, url, token, body=None):
@@ -27,39 +45,86 @@ def api(method, url, token, body=None):
                                           'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'darwin-clock'})
     with urllib.request.urlopen(req, timeout=30) as r:
         raw = r.read()
+        LAST_HEADERS.clear(); LAST_HEADERS.update(dict(r.headers.items()))
         return r.status, (json.loads(raw) if raw else None)
 
 
-def pressed_today(name, now):
-    """True when the private repository already has a run named ...clock=<name> since 16:00 New York today."""
-    since = now.replace(hour=16, minute=0, second=0, microsecond=0).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    _, d = api('GET', f"https://api.github.com/repos/{os.environ['TARGET']}/actions/workflows/{WORKFLOW}/runs?per_page=50&created=%3E%3D{since}",
-               os.environ['TOKEN'])
+def pressed_today(name, now, tg=None):
+    """True when the target repository already has a run named ...clock=<name> since 14:00 New York today (the ARM press is 14:40)."""
+    _, repo, token, wf = tg or targets()[0]
+    since = now.replace(hour=14, minute=0, second=0, microsecond=0).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    _, d = api('GET', f"https://api.github.com/repos/{repo}/actions/workflows/{wf}/runs?per_page=50&created=%3E%3D{since}", token)
     return any((r.get('display_title') or '').endswith(f'clock={name}') for r in (d or {}).get('workflow_runs', []))
 
 
-def press(name):
-    s, _ = api('POST', f"https://api.github.com/repos/{os.environ['TARGET']}/actions/workflows/{WORKFLOW}/dispatches",
-               os.environ['TOKEN'], {'ref': 'main', 'inputs': {'clock': '0' if name == 'manual' else name}})
-    print(f'[clock] pressed {name}: HTTP {s}', flush=True)
+def press(name, tg=None):
+    who, repo, token, wf = tg or targets()[0]
+    s, _ = api('POST', f"https://api.github.com/repos/{repo}/actions/workflows/{wf}/dispatches",
+               token, {'ref': 'main', 'inputs': {'clock': '0' if name == 'manual' else name}})
+    print(f'[clock] pressed {name} ({who}): HTTP {s}', flush=True)
     return s == 204
 
 
+def days_left(headers, today):
+    """[CEO11 RG-CEO11-TOKENEXP-1122, moved in by O2] Days until the token ends, from the header github-authentication-token-expiration
+    (any case); None when GitHub sent no date. Example: '2026-12-03 10:00:00 UTC' on 2026-11-23 -> 10."""
+    v = next((str(x) for k, x in (headers or {}).items() if k.lower() == 'github-authentication-token-expiration'), '')
+    m = __import__('re').search(r'(\d{4}-\d{2}-\d{2})', v)
+    return (datetime.strptime(m.group(1), '%Y-%m-%d').date() - today).days if m else None
+
+
+def expiry_check(who, headers, today):
+    """[O2 2026-11-23, ASK 54 step 3] Called once an evening, after the TRADE press: 14 days or fewer left -> one ::warning:: line and one
+    comment on the open issue 'clock token ends soon' of this repository (opened on the first warning; GitHub mails the owner).
+    Returns the warning ('' when fine). A failing comment never stops the clock."""
+    n = days_left(headers, today)
+    if n is None or n > WARN_DAYS:
+        return ''
+    secret = 'DARWIN_DISPATCH_TOKEN' if who == 'ours' else 'DUTCH_DISPATCH_TOKEN'
+    line = (f'[TOKEN] {secret} ends in {n} days (New York {today.isoformat()}): make a new fine-grained token (Actions read and write, '
+            f'that one repository only) and save it as the secret {secret} of this repository')
+    print(f'::warning::{line}', flush=True)
+    try:
+        base, tok = f"https://api.github.com/repos/{os.environ['SELF_REPO']}/issues", os.environ['SELF_TOKEN']
+        _, d = api('GET', f'{base}?state=open&per_page=100', tok)
+        num = next((i['number'] for i in (d or []) if i.get('title') == 'clock token ends soon'), None)
+        if num is None:
+            _, i = api('POST', base, tok, {'title': 'clock token ends soon', 'body': line})
+            print(f"[clock] token issue opened: #{(i or {}).get('number')}", flush=True)
+        else:
+            s, _ = api('POST', f'{base}/{num}/comments', tok, {'body': line})
+            print(f'[clock] token comment on #{num}: HTTP {s}', flush=True)
+    except Exception as e:
+        print(f'[clock] token comment failed: {e}', flush=True)
+    return line
+
+
 def press_in_window(name, end, now, sleep, stop):
-    """[O2 2026-11-23, RG-O2-CLOCKRETRY-1123] Press `name` once; on any error or a non-204 try again every 2 minutes until the press's
-    last useful minute `end` or the job's own deadline `stop` (whichever is first). Returns 'pressed', 'already' or 'failed'.
-    Example: GitHub answers 502 at 20:01 -> tries 20:03, 20:05 ... until 20:30; the chain lives on either way."""
+    """[O2 2026-11-23, RG-O2-CLOCKRETRY-1123, RG-O2-CLOCK345-1123] Press `name` on every target; a target that errs or answers non-204
+    is tried again every 2 minutes (all targets in one round, so a failing Dutch repository never delays ours) until the press's last
+    useful minute `end` or the job's own deadline `stop`. Returns {target name: 'pressed'|'already'|'failed'}; after a TRADE press each
+    target's token end date is checked. Example: GitHub answers 502 at 20:01 -> tries 20:03, 20:05 ... until 20:30."""
+    out, todo = {}, targets()[:1] if name == 'arm' else targets()   # ARM only to ours: an older driver takes arm as a trade press
     while True:
-        try:
-            if pressed_today(name, now(ET)):
-                print(f'[clock] {name}: already pressed today', flush=True)
-                return 'already'
-            if press(name):
-                return 'pressed'
-        except Exception as e:
-            print(f'[clock] {name}: try failed at {now(ET):%H:%M}: {e}', flush=True)
+        for tg in list(todo):
+            try:
+                if pressed_today(name, now(ET), tg):
+                    print(f'[clock] {name} ({tg[0]}): already pressed today', flush=True)
+                    out[tg[0]] = 'already'
+                elif press(name, tg):
+                    out[tg[0]] = 'pressed'
+                    if name == 'trade':
+                        expiry_check(tg[0], LAST_HEADERS, now(ET).date())
+                else:
+                    continue
+                todo.remove(tg)
+            except Exception as e:
+                print(f'[clock] {name} ({tg[0]}): try failed at {now(ET):%H:%M}: {e}', flush=True)
+        if not todo:
+            return out
         if now(ET) + timedelta(minutes=2) > min(end, stop()):
-            return 'failed'
+            out.update({tg[0]: 'failed' for tg in todo})
+            return out
         sleep(120)
 
 
@@ -87,7 +152,7 @@ def next_press(t, done):
         d = t if k == 0 else (t + timedelta(days=k)).replace(hour=0, minute=0, second=0, microsecond=0)
         if d.weekday() > 4:
             continue
-        for name, at, last in PRESSES:
+        for name, at, last in presses():
             when = d.replace(hour=at[0], minute=at[1], second=0, microsecond=0)
             end = d.replace(hour=last[0], minute=last[1], second=59, microsecond=0)
             if t <= end and (f'{d:%Y-%m-%d}', name) not in done:
@@ -155,9 +220,9 @@ def main(now=datetime.now, sleep=time.sleep, clock=time.time):
             sleep(wait)
         done.add((f'{when:%Y-%m-%d}', name))
         r = press_in_window(name, end, now, sleep, lambda: now(ET) + timedelta(seconds=LINK_S - (clock() - t0)))
-        if r == 'failed':
-            print(f'::error::press {name} failed until {end:%H:%M} New York')   # keep the chain alive: the next evening still matters
-        if r == 'pressed' and name == 'trade':
+        for who in [k for k, v in r.items() if v == 'failed']:
+            print(f'::error::press {name} ({who}) failed until {end:%H:%M} New York')   # keep the chain alive: the next evening still matters
+        if r.get('ours') == 'pressed' and name == 'trade':
             try:
                 keepalive(now(ET))
             except Exception as e:

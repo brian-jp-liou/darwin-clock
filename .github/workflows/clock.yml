@@ -19,6 +19,7 @@ concurrency:
 permissions:
   actions: write   # restart itself before the 6-hour job limit
   contents: write  # one heartbeat commit a month (GitHub turns off schedules after 60 days without a commit)
+  issues: write    # one comment a day when a dispatch token ends in 14 days or fewer (GitHub mails the owner)
 jobs:
   press:
     runs-on: ubuntu-latest
@@ -32,6 +33,10 @@ jobs:
           SELF_TOKEN: ${{ github.token }}
           SELF_REPO: ${{ github.repository }}
           TEST: ${{ github.event.inputs.test }}
+          CLOCK_ARM: ${{ vars.CLOCK_ARM }}            # 1 = press clock=arm at 14:40 (only after the driver that knows arm ships)
+          DUTCH_TARGET: ${{ vars.DUTCH_TARGET }}      # owner/repo of the Dutch floor 1; empty = ours only (ASK 54 choice A)
+          DUTCH_WORKFLOW: ${{ vars.DUTCH_WORKFLOW }}  # their workflow file; empty = floor1-alpaca-daily.yml
+          DUTCH_TOKEN: ${{ secrets.DUTCH_DISPATCH_TOKEN }}
         run: |
           test -n "$TOKEN" || { echo "::error::set the secret DARWIN_DISPATCH_TOKEN (fine-grained token, private repository only, Actions: read and write)"; exit 1; }
           python3 clock.py

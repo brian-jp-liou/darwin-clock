@@ -13,6 +13,19 @@
 
 **If it stops:** the private repository falls back to its own schedule (card OPS-5) by itself.
 
+**Options (repository settings → Variables / Secrets; all empty = the two presses above, ours only):**
+
+| Name | Kind | Effect |
+|---|---|---|
+| `CLOCK_ARM` | variable | `1` = also press `clock=arm` at 14:40 New York (floor 1 then knows the clock is alive today). Switch on only after the driver that knows `arm` is shipped. |
+| `DUTCH_TARGET` | variable | `owner/repo` of the Dutch floor 1: every DATA and TRADE press goes there too (ASK 54 choice A). |
+| `DUTCH_DISPATCH_TOKEN` | secret | their fine-grained token: their repository only, Actions read and write. |
+| `DUTCH_WORKFLOW` | variable | their workflow file, if not `floor1-alpaca-daily.yml`. |
+
+**Token end date:** after each TRADE press the clock reads the token's end date from GitHub's answer. 14 days or fewer left -> a warning line and one comment a day on the issue "clock token ends soon" (GitHub mails the owner).
+
 **Test:** Actions → DARWIN clock → Run workflow → test = `data`: one DATA press now (on a weekend the private gate answers NO: nothing is downloaded or traded).
 
 是什麼：只用 GitHub Actions 做的時鐘。週一到週五紐約 17:05 按一樓的 DATA（維護時段前下載收盤），20:01 按 TRADE（維護時段內下單）。公開 repo 等待不花私有 repo 的分鐘；沒有金鑰、沒有有價值的程式。停了，一樓自動退回自己的排程（OPS-5）。
+
+選項：`CLOCK_ARM`=1 → 14:40 多按 ARM（新 driver 出貨後才開）；`DUTCH_TARGET`＋`DUTCH_DISPATCH_TOKEN` → 每次按鍵也按荷蘭的 repo。權杖剩 14 天以內 → 每天在 issue「clock token ends soon」留言一次（GitHub 寄信給擁有者）。
