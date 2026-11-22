@@ -45,6 +45,24 @@ def press(name):
     return s == 204
 
 
+def press_in_window(name, end, now, sleep, stop):
+    """[O2 2026-11-23, RG-O2-CLOCKRETRY-1123] Press `name` once; on any error or a non-204 try again every 2 minutes until the press's
+    last useful minute `end` or the job's own deadline `stop` (whichever is first). Returns 'pressed', 'already' or 'failed'.
+    Example: GitHub answers 502 at 20:01 -> tries 20:03, 20:05 ... until 20:30; the chain lives on either way."""
+    while True:
+        try:
+            if pressed_today(name, now(ET)):
+                print(f'[clock] {name}: already pressed today', flush=True)
+                return 'already'
+            if press(name):
+                return 'pressed'
+        except Exception as e:
+            print(f'[clock] {name}: try failed at {now(ET):%H:%M}: {e}', flush=True)
+        if now(ET) + timedelta(minutes=2) > min(end, stop()):
+            return 'failed'
+        sleep(120)
+
+
 def restart(test=''):
     """Hand over to a fresh job of this workflow (workflow_dispatch with this repository's own token: no schedule needed).
     3 tries, 60 seconds apart; False only when all fail (then the two morning schedules revive the chain)."""
@@ -136,14 +154,14 @@ def main(now=datetime.now, sleep=time.sleep, clock=time.time):
             print(f'[clock] New York {t:%a %H:%M:%S}: waiting {wait / 60:.0f} minutes for {name}', flush=True)
             sleep(wait)
         done.add((f'{when:%Y-%m-%d}', name))
-        if pressed_today(name, now(ET)):
-            print(f'[clock] {name}: already pressed today')
-            continue
-        if not (press(name) or (sleep(30) or press(name))):
-            print(f'::error::press {name} failed twice')   # keep the chain alive: the next evening still matters
-            continue
-        if name == 'trade':
-            keepalive(now(ET))
+        r = press_in_window(name, end, now, sleep, lambda: now(ET) + timedelta(seconds=LINK_S - (clock() - t0)))
+        if r == 'failed':
+            print(f'::error::press {name} failed until {end:%H:%M} New York')   # keep the chain alive: the next evening still matters
+        if r == 'pressed' and name == 'trade':
+            try:
+                keepalive(now(ET))
+            except Exception as e:
+                print(f'[clock] keepalive failed: {e}', flush=True)
 
 
 if __name__ == '__main__':
