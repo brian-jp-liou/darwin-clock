@@ -46,9 +46,35 @@ def press(name):
 
 
 def restart(test=''):
-    s, _ = api('POST', f"https://api.github.com/repos/{os.environ['SELF_REPO']}/actions/workflows/clock.yml/dispatches",
-               os.environ['SELF_TOKEN'], {'ref': 'main', 'inputs': {'test': test}})
-    print(f'[clock] restarted itself: HTTP {s}', flush=True)
+    """Hand over to a fresh job of this workflow (workflow_dispatch with this repository's own token: no schedule needed).
+    3 tries, 60 seconds apart; False only when all fail (then the two morning schedules revive the chain)."""
+    for i in range(3):
+        try:
+            s, _ = api('POST', f"https://api.github.com/repos/{os.environ['SELF_REPO']}/actions/workflows/clock.yml/dispatches",
+                       os.environ['SELF_TOKEN'], {'ref': 'main', 'inputs': {'test': test}})
+            print(f'[clock] restarted itself: HTTP {s}', flush=True)
+            if s == 204:
+                return True
+        except Exception as e:
+            print(f'[clock] restart try {i + 1} failed: {e}', flush=True)
+        time.sleep(60)
+    print('::error::restart failed 3 times; the morning schedules must revive the clock')
+    return False
+
+
+def next_press(t, done):
+    """[CEO10 2026-11-22, FG-CEO10-FLOOR1-SILENT-1122] The next press at or after t (New York): (name, when, end).
+    Monday-Friday only; a press whose last useful minute passed, or that this chain already made, is skipped."""
+    for k in range(8):
+        d = t if k == 0 else (t + timedelta(days=k)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if d.weekday() > 4:
+            continue
+        for name, at, last in PRESSES:
+            when = d.replace(hour=at[0], minute=at[1], second=0, microsecond=0)
+            end = d.replace(hour=last[0], minute=last[1], second=59, microsecond=0)
+            if t <= end and (f'{d:%Y-%m-%d}', name) not in done:
+                return name, when, end
+    raise RuntimeError('no press within 8 days')
 
 
 def keepalive(t):
@@ -92,35 +118,32 @@ def main(now=datetime.now, sleep=time.sleep, clock=time.time):
             print('[clock] manual: already pressed this evening')
             return 0
         return 0 if press('manual') else 1
-    if now(ET).weekday() > 4:
-        print(f'[clock] New York {now(ET):%a %H:%M}: weekend, nothing to press')
-        return 0
-    for name, at, last in PRESSES:
+    # [CEO10 2026-11-22, FG-CEO10-FLOOR1-SILENT-1122] A chain that never ends: after the evening's presses (and over the
+    # weekend) the job sleeps toward the next weekday press and hands over every 340 minutes. On NY Friday 2026-11-21 GitHub
+    # dropped both morning schedules of this repository (and all 33 of the private floor-1 schedules): a clock that needs a
+    # schedule every morning missed the trade. Now the schedules only revive a broken chain (the concurrency group keeps one).
+    done = set()
+    while True:
         t = now(ET)
-        when = t.replace(hour=at[0], minute=at[1], second=0, microsecond=0)
-        end = t.replace(hour=last[0], minute=last[1], second=59, microsecond=0)
-        if t > end:
-            print(f'[clock] {name}: New York {t:%H:%M} is after {last[0]}:{last[1]:02d}; skipped')
-            continue
+        name, when, end = next_press(t, done)
         wait = (when - t).total_seconds()
+        budget = LINK_S - (clock() - t0)
+        if wait > budget:   # sleep what this job may, then hand over
+            print(f'[clock] New York {t:%a %H:%M}: next press {name} {when:%a %H:%M}; sleeping {max(budget, 0) / 60:.0f} minutes, then restarting', flush=True)
+            sleep(max(budget, 0))
+            return 0 if restart() else 1
         if wait > 0:
-            budget = LINK_S - (clock() - t0)
-            if wait > budget:   # sleep what this job may, then hand over (never a loop of empty restarts)
-                print(f'[clock] New York {t:%H:%M}: {name} at {at[0]}:{at[1]:02d} is beyond this job; sleeping {budget / 60:.0f} minutes, then restarting', flush=True)
-                sleep(budget)
-                restart()
-                return 0
-            print(f'[clock] New York {t:%H:%M:%S}: waiting {wait / 60:.0f} minutes for {name}', flush=True)
+            print(f'[clock] New York {t:%a %H:%M:%S}: waiting {wait / 60:.0f} minutes for {name}', flush=True)
             sleep(wait)
+        done.add((f'{when:%Y-%m-%d}', name))
         if pressed_today(name, now(ET)):
             print(f'[clock] {name}: already pressed today')
             continue
         if not (press(name) or (sleep(30) or press(name))):
-            print(f'::error::press {name} failed twice')
-            return 1
+            print(f'::error::press {name} failed twice')   # keep the chain alive: the next evening still matters
+            continue
         if name == 'trade':
             keepalive(now(ET))
-    return 0
 
 
 if __name__ == '__main__':
