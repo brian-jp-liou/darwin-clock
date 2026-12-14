@@ -4,6 +4,8 @@
 download the data before it").
   17:05 New York (Monday-Friday) -> workflow_dispatch floor1-alpaca-daily.yml with clock=data  (the close is saved before 20:00)
   20:01 New York (Monday-Friday) -> workflow_dispatch floor1-alpaca-daily.yml with clock=trade (orders inside 20:00-20:55)
+  08:05 New York (Monday-Friday) -> workflow_dispatch floor1-alpaca-daily.yml with clock=recover (ASK 239: the gate sends last
+        evening's plan before the 09:30 opening auction only when last evening has no FRESH run; otherwise it answers NO)
 GitHub starts schedules hours late, so this job starts early and WAITS here. This repository is public, so the waiting costs no
 minutes of the private repository. Before GitHub's 6-hour job limit the job restarts itself (workflow_dispatch with its own token).
 A press that already happened today is never repeated. No press at all -> the private repository falls back to its own schedule
@@ -17,7 +19,13 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo('America/New_York')
 WORKFLOW = 'floor1-alpaca-daily.yml'
-PRESSES = (('arm', (14, 40), (15, 59)), ('data', (17, 5), (19, 59)), ('trade', (20, 1), (20, 30)))   # name, press time, last useful minute (New York)
+# name, press time, last useful minute, start of 'already pressed today' (New York). In time order: next_press walks them in this order.
+# [O 2026-12-14, ASK 239] recover: the private gate takes it from 08:00 to 09:15; the last try is 09:00, so a slow runner still starts
+# its gate before 09:15. Before: GitHub delivered no floor-1 schedule inside 08:00-09:15 from 12-08 to 12-14, so a missed evening was
+# never recovered (one missed night at 1e8: -11.62%, RG-H-MISS-NIGHT-1208).
+PRESSES = (('recover', (8, 5), (9, 0), (7, 0)), ('arm', (14, 40), (15, 59), (14, 0)), ('data', (17, 5), (19, 59), (14, 0)),
+           ('trade', (20, 1), (20, 30), (14, 0)))
+OURS_ONLY = ('arm', 'recover')   # an older driver of another repository takes an unknown press as a clock press: only ours gets these
 LINK_S = 340 * 60   # restart well before GitHub's 360-minute job limit
 WARN_DAYS = 14      # [O2 2026-11-23, ASK 54 step 3] warn when a dispatch token ends in 14 days or fewer
 LAST_HEADERS = {}   # headers of the newest API answer (the token's end date rides on every answer)
@@ -36,7 +44,7 @@ def targets():
 def presses():
     """The ARM press (14:40, tells floor 1 the clock is alive today) only when the variable CLOCK_ARM is 1: switch it on after the
     driver that knows `arm` is shipped (RG-CEO11-CLOCKARM-1122: an older driver takes arm as a trade press and waits 5 hours)."""
-    return PRESSES if os.environ.get('CLOCK_ARM') == '1' else PRESSES[1:]
+    return tuple(p for p in PRESSES if p[0] != 'arm' or os.environ.get('CLOCK_ARM') == '1')
 
 
 def api(method, url, token, body=None):
@@ -50,9 +58,11 @@ def api(method, url, token, body=None):
 
 
 def pressed_today(name, now, tg=None):
-    """True when the target repository already has a run named ...clock=<name> since 14:00 New York today (the ARM press is 14:40)."""
+    """True when the target repository already has a run named ...clock=<name> since 14:00 New York today (the ARM press is 14:40);
+    for recover since 07:00 New York today (the RECOVER press is 08:05)."""
     _, repo, token, wf = tg or targets()[0]
-    since = now.replace(hour=14, minute=0, second=0, microsecond=0).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    h, m = next((p[3] for p in PRESSES if p[0] == name), (14, 0))
+    since = now.replace(hour=h, minute=m, second=0, microsecond=0).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     _, d = api('GET', f"https://api.github.com/repos/{repo}/actions/workflows/{wf}/runs?per_page=50&created=%3E%3D{since}", token)
     return any((r.get('display_title') or '').endswith(f'clock={name}') for r in (d or {}).get('workflow_runs', []))
 
@@ -104,7 +114,7 @@ def press_in_window(name, end, now, sleep, stop):
     is tried again every 2 minutes (all targets in one round, so a failing Dutch repository never delays ours) until the press's last
     useful minute `end` or the job's own deadline `stop`. Returns {target name: 'pressed'|'already'|'failed'}; after a TRADE press each
     target's token end date is checked. Example: GitHub answers 502 at 20:01 -> tries 20:03, 20:05 ... until 20:30."""
-    out, todo = {}, targets()[:1] if name == 'arm' else targets()   # ARM only to ours: an older driver takes arm as a trade press
+    out, todo = {}, targets()[:1] if name in OURS_ONLY else targets()   # ARM and RECOVER only to ours: an older driver takes arm as a trade press
     while True:
         for tg in list(todo):
             try:
@@ -152,7 +162,7 @@ def next_press(t, done):
         d = t if k == 0 else (t + timedelta(days=k)).replace(hour=0, minute=0, second=0, microsecond=0)
         if d.weekday() > 4:
             continue
-        for name, at, last in presses():
+        for name, at, last, _ in presses():
             when = d.replace(hour=at[0], minute=at[1], second=0, microsecond=0)
             end = d.replace(hour=last[0], minute=last[1], second=59, microsecond=0)
             if t <= end and (f'{d:%Y-%m-%d}', name) not in done:

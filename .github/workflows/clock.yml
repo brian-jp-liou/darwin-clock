@@ -1,7 +1,8 @@
-name: DARWIN clock (presses floor 1 at 17:05 and 20:01 New York)
+name: DARWIN clock (presses floor 1 at 17:05, 20:01 and 08:05 New York)
 # Only GitHub Actions; only US Eastern time (manager 2026-11-15, ruling 136). GitHub starts schedules hours late, so two morning
 # schedules start the job early; it waits (free: public repository) and presses the private repository's floor-1 workflow at
-# 17:05 (clock=data: download the close before the maintenance hour) and 20:01 (clock=trade: orders inside 20:00-20:55).
+# 17:05 (clock=data: download the close before the maintenance hour), 20:01 (clock=trade: orders inside 20:00-20:55) and 08:05
+# (clock=recover: a missed evening is sent before the 09:30 opening auction; ASK 239).
 # One secret: DARWIN_DISPATCH_TOKEN = a fine-grained token for the private repository only, permission Actions: read and write.
 on:
   schedule:
