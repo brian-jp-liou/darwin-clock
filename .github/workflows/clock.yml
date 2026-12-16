@@ -8,6 +8,7 @@ on:
   schedule:
     - cron: '7 11 * * 1-5'   # 06:07 New York in winter, 07:07 in summer (it may start hours later; any start before 20:01 works)
     - cron: '7 14 * * 1-5'   # backup start
+    - cron: '17 */2 * * *'   # [O 2026-12-16] revive a broken chain at any hour, every day (12-04 the chain broke at 10:11Z and only a 5.5-hour-late schedule revived it at 19:39Z). Free: public repository; while the chain is alive a schedule only waits in the concurrency group and is cancelled
   workflow_dispatch:
     inputs:
       test:

@@ -88,6 +88,7 @@ def expiry_check(who, headers, today):
     comment on the open issue 'clock token ends soon' of this repository (opened on the first warning; GitHub mails the owner).
     Returns the warning ('' when fine). A failing comment never stops the clock."""
     n = days_left(headers, today)
+    print(f"[TOKEN] {who}: {'no end date in the answer' if n is None else f'ends in {n} days'}", flush=True)   # [O 2026-12-16] every evening, as evidence
     if n is None or n > WARN_DAYS:
         return ''
     secret = 'DARWIN_DISPATCH_TOKEN' if who == 'ours' else 'DUTCH_DISPATCH_TOKEN'
