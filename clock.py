@@ -25,7 +25,7 @@ WORKFLOW = 'floor1-alpaca-daily.yml'
 # never recovered (one missed night at 1e8: -11.62%, RG-H-MISS-NIGHT-1208).
 PRESSES = (('recover', (8, 5), (9, 0), (7, 0)), ('arm', (14, 40), (15, 59), (14, 0)), ('data', (17, 5), (19, 59), (14, 0)),
            ('trade', (20, 1), (20, 30), (14, 0)))
-OURS_ONLY = ('arm', 'recover')   # an older driver of another repository takes an unknown press as a clock press: only ours gets these
+OURS_ONLY = ('arm',)   # an older driver takes arm as a trade press and waits 5 hours: only ours gets it. [O 2026-12-16] recover goes to the Dutch repository too: every driver from 20261211 knows it (its gate answers NO when last evening traded)
 LINK_S = 340 * 60   # restart well before GitHub's 360-minute job limit
 WARN_DAYS = 14      # [O2 2026-11-23, ASK 54 step 3] warn when a dispatch token ends in 14 days or fewer
 LAST_HEADERS = {}   # headers of the newest API answer (the token's end date rides on every answer)
@@ -114,7 +114,7 @@ def press_in_window(name, end, now, sleep, stop):
     is tried again every 2 minutes (all targets in one round, so a failing Dutch repository never delays ours) until the press's last
     useful minute `end` or the job's own deadline `stop`. Returns {target name: 'pressed'|'already'|'failed'}; after a TRADE press each
     target's token end date is checked. Example: GitHub answers 502 at 20:01 -> tries 20:03, 20:05 ... until 20:30."""
-    out, todo = {}, targets()[:1] if name in OURS_ONLY else targets()   # ARM and RECOVER only to ours: an older driver takes arm as a trade press
+    out, todo = {}, targets()[:1] if name in OURS_ONLY else targets()   # ARM only to ours: an older driver takes arm as a trade press
     while True:
         for tg in list(todo):
             try:

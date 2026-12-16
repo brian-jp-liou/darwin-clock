@@ -19,7 +19,7 @@
 | Name | Kind | Effect |
 |---|---|---|
 | `CLOCK_ARM` | variable | `1` = also press `clock=arm` at 14:40 New York (floor 1 then knows the clock is alive today). Switch on only after the driver that knows `arm` is shipped. |
-| `DUTCH_TARGET` | variable | `owner/repo` of the Dutch floor 1: every DATA and TRADE press goes there too (ASK 54 choice A). |
+| `DUTCH_TARGET` | variable | `owner/repo` of the Dutch floor 1: every DATA, TRADE and RECOVER press goes there too (ASK 54 choice A; RECOVER since 2026-12-16, any driver from 20261211). ARM stays ours only. |
 | `DUTCH_DISPATCH_TOKEN` | secret | their fine-grained token: their repository only, Actions read and write. |
 | `DUTCH_WORKFLOW` | variable | their workflow file, if not `floor1-alpaca-daily.yml`. |
 
