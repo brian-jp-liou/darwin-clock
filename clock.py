@@ -26,7 +26,8 @@ WORKFLOW = 'floor1-alpaca-daily.yml'
 PRESSES = (('recover', (8, 5), (9, 0), (7, 0)), ('arm', (14, 40), (15, 59), (14, 0)), ('data', (17, 5), (19, 59), (14, 0)),
            ('trade', (20, 1), (20, 30), (14, 0)))
 OURS_ONLY = ('arm',)   # an older driver takes arm as a trade press and waits 5 hours: only ours gets it. [O 2026-12-16] recover goes to the Dutch repository too: every driver from 20261211 knows it (its gate answers NO when last evening traded)
-LINK_S = 340 * 60   # restart well before GitHub's 360-minute job limit
+LINK_S = 330 * 60   # restart well before GitHub's 360-minute job limit
+RESTART_UNTIL = 355 * 60   # [O 2026-12-16] keep trying to hand over until here (12-04: the chain broke and a 5.5-hour-late schedule revived it)
 WARN_DAYS = 14      # [O2 2026-11-23, ASK 54 step 3] warn when a dispatch token ends in 14 days or fewer
 LAST_HEADERS = {}   # headers of the newest API answer (the token's end date rides on every answer)
 
@@ -139,10 +140,11 @@ def press_in_window(name, end, now, sleep, stop):
         sleep(120)
 
 
-def restart(test=''):
+def restart(test='', tries=3):
     """Hand over to a fresh job of this workflow (workflow_dispatch with this repository's own token: no schedule needed).
-    3 tries, 60 seconds apart; False only when all fail (then the two morning schedules revive the chain)."""
-    for i in range(3):
+    `tries` tries, 60 seconds apart (main gives every minute left before RESTART_UNTIL); False only when all fail (then a schedule,
+    every 2 hours, revives the chain)."""
+    for i in range(max(1, tries)):
         try:
             s, _ = api('POST', f"https://api.github.com/repos/{os.environ['SELF_REPO']}/actions/workflows/clock.yml/dispatches",
                        os.environ['SELF_TOKEN'], {'ref': 'main', 'inputs': {'test': test}})
@@ -152,7 +154,7 @@ def restart(test=''):
         except Exception as e:
             print(f'[clock] restart try {i + 1} failed: {e}', flush=True)
         time.sleep(60)
-    print('::error::restart failed 3 times; the morning schedules must revive the clock')
+    print(f'::error::restart failed {max(1, tries)} times; a schedule (every 2 hours) must revive the clock')
     return False
 
 
@@ -225,7 +227,7 @@ def main(now=datetime.now, sleep=time.sleep, clock=time.time):
         if wait > budget:   # sleep what this job may, then hand over
             print(f'[clock] New York {t:%a %H:%M}: next press {name} {when:%a %H:%M}; sleeping {max(budget, 0) / 60:.0f} minutes, then restarting', flush=True)
             sleep(max(budget, 0))
-            return 0 if restart() else 1
+            return 0 if restart(tries=int((RESTART_UNTIL - (clock() - t0)) // 60)) else 1
         if wait > 0:
             print(f'[clock] New York {t:%a %H:%M:%S}: waiting {wait / 60:.0f} minutes for {name}', flush=True)
             sleep(wait)
